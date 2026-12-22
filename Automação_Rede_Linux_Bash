@@ -148,6 +148,7 @@ if ! ip link set "$INTERFACE" up; then
 fi
 
 ip addr flush dev "$INTERFACE"
+sleep 1
 
 if ! ip addr add "$IP/$PREFIXO" dev "$INTERFACE" 2>>"$LOG"; then
     log "ERRO: falha ao atribuir $IP/$PREFIXO a $INTERFACE"
@@ -160,6 +161,8 @@ if [[ -n "$ROTA_ANTERIOR" ]]; then
     log "$ROTA_ANTERIOR"
     log "A rota será substituída pela nova."
 fi
+
+ip route del default 2>/dev/null
 
 if ! ip route replace default via "$GATEWAY" dev "$INTERFACE" 2>>"$LOG"; then
     log "ERRO: falha ao configurar o gateway $GATEWAY"
