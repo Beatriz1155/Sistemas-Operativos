@@ -1,9 +1,15 @@
 #!/bin/bash
- 
 #==========================================
-#Script: configuracao_rede.sh
-#Objetivo: Configurar uma interface de rede
+# Script: config_rede.sh
+# Objetivo: Configurar uma interface de rede
 #==========================================
+
+LOG="config_rede.log"
+
+# Escreve no ecrã e no ficheiro de log
+log() {
+    echo "$*" | tee -a "$LOG"
+}
 
 # Valida um endereço IPv4
 validar_ipv4() {
@@ -40,45 +46,43 @@ mesma_subrede() {
     (( (ip_int & mascara) == (gw_int & mascara) ))
 }
 
-#Verificar se o utlizador tem privilégios de administrador
+# Verificar se o utilizador tem privilégios de administrador
 if [[ $EUID -ne 0 ]]; then
     echo "Erro: Executa este script como root (sudo)."
-    exit 1 #Termina o script a indicar um erro
+    exit 1
 fi
- 
-clear
-echo "======================================"
-echo "       CONFIGURACAO DE REDE"
-echo "======================================"
- 
-#1. Identificar interfaces disponíveis
-echo
-echo "[1] Interfaces de rede disponíveis:"
-ip -br link
- 
-echo
-read -p "Indica a interface que pretendes configurar: " INTERFACE
+
+log "======================================"
+log "       CONFIGURACAO DE REDE"
+log "======================================"
+
+# 1. Identificar interfaces disponíveis
+log ""
+log "[1] Interfaces de rede disponíveis:"
+ip -br link | tee -a "$LOG"
+
+log ""
+read -rp "Indica a interface que pretendes configurar: " INTERFACE
 
 if [[ -z "$INTERFACE" ]]; then
-    echo "Erro: Não indicaste nenhuma interface."
+    log "Erro: Não indicaste nenhuma interface."
     exit 1
 fi
 
-# Verificar se a interface existe
 if ! ip link show "$INTERFACE" &>/dev/null; then
-    echo "Erro: Interface inexistente!"
+    log "Erro: Interface inexistente!"
     exit 1
 fi
- 
-#2. Introduzir configuração IPv4
-echo
-echo "[2] Configuração IPv4"
+
+# 2. Introduzir configuração IPv4
+log ""
+log "[2] Configuração IPv4"
 while true; do
     read -rp "Endereço IPv4 (ex: 192.168.1.100): " IP
     if validar_ipv4 "$IP"; then
         break
     fi
-    echo "Erro: Endereço IPv4 inválido. Tenta novamente."
+    log "Erro: Endereço IPv4 inválido. Tenta novamente."
 done
 
 while true; do
@@ -86,36 +90,36 @@ while true; do
     if validar_prefixo "$PREFIXO"; then
         break
     fi
-    echo "Erro: Prefixo inválido (tem de ser entre 0 e 32). Tenta novamente."
+    log "Erro: Prefixo inválido (tem de ser entre 0 e 32). Tenta novamente."
 done
- 
-#3. Configurar gateway
-echo
-echo "[3] Configuração do gateway"
+
+# 3. Configurar gateway
+log ""
+log "[3] Configuração do gateway"
 while true; do
     read -rp "Gateway por omissão (ex: 192.168.1.1): " GATEWAY
     if ! validar_ipv4 "$GATEWAY"; then
-        echo "Erro: Gateway inválido. Tenta novamente."
+        log "Erro: Gateway inválido. Tenta novamente."
         continue
     fi
     if ! mesma_subrede "$IP" "$GATEWAY" "$PREFIXO"; then
-        echo "Aviso: O gateway não está na mesma sub-rede que $IP/$PREFIXO."
+        log "Aviso: O gateway não está na mesma sub-rede que $IP/$PREFIXO."
         read -rp "Queres continuar mesmo assim? (s/N): " CONFIRMAR
         [[ "$CONFIRMAR" =~ ^[sS]$ ]] && break
         continue
     fi
     break
 done
- 
-#4. Configurar DNS
-echo
-echo "[4] Configuração DNS"
+
+# 4. Configurar DNS
+log ""
+log "[4] Configuração DNS"
 while true; do
     read -rp "Primeiro servidor DNS: " DNS1
     if validar_ipv4 "$DNS1"; then
         break
     fi
-    echo "Erro: Servidor DNS inválido. Tenta novamente."
+    log "Erro: Servidor DNS inválido. Tenta novamente."
 done
 
 DNS2=""
@@ -124,99 +128,140 @@ while true; do
     if [[ -z "$DNS2" ]] || validar_ipv4 "$DNS2"; then
         break
     fi
-    echo "Erro: Servidor DNS inválido. Tenta novamente."
+    log "Erro: Servidor DNS inválido. Tenta novamente."
 done
- 
-#5. Guardar estado anterior (para poder reverter)
-echo
-echo "[5] A guardar configuração anterior..."
+
+# 5. Guardar estado anterior (para poder reverter)
+log ""
+log "[5] A guardar configuração anterior..."
 ESTADO_ANTERIOR=$(ip -4 addr show dev "$INTERFACE" 2>/dev/null)
 ROTA_ANTERIOR=$(ip route show default 2>/dev/null)
- 
-#6. Ativar interface e aplicar configuração
-echo
-echo "[6] A ativar interface..."
-ip link set "$INTERFACE" up
+log "$ESTADO_ANTERIOR"
+log "$ROTA_ANTERIOR"
+
+# 6. Ativar interface e aplicar configuração
+log ""
+log "[6] A ativar interface..."
+if ! ip link set "$INTERFACE" up; then
+    log "ERRO: falha ao ativar a interface $INTERFACE"
+    exit 1
+fi
 
 ip addr flush dev "$INTERFACE"
-ip addr add "$IP/$PREFIXO" dev "$INTERFACE"
 
-# Substitui a rota por default (avisa se já existia noutra interface)
-if [[ -n "$ROTA_ANTERIOR" ]]; then
-    echo "Aviso: Já existia uma rota por omissão:"
-    echo "$ROTA_ANTERIOR"
-    echo "A rota será substituída pela nova."
+if ! ip addr add "$IP/$PREFIXO" dev "$INTERFACE" 2>>"$LOG"; then
+    log "ERRO: falha ao atribuir $IP/$PREFIXO a $INTERFACE"
+    exit 1
 fi
-ip route replace default via "$GATEWAY" dev "$INTERFACE"
+log "IP $IP/$PREFIXO atribuído a $INTERFACE"
+
+if [[ -n "$ROTA_ANTERIOR" ]]; then
+    log "Aviso: Já existia uma rota por omissão:"
+    log "$ROTA_ANTERIOR"
+    log "A rota será substituída pela nova."
+fi
+
+if ! ip route replace default via "$GATEWAY" dev "$INTERFACE" 2>>"$LOG"; then
+    log "ERRO: falha ao configurar o gateway $GATEWAY"
+    exit 1
+fi
+log "Gateway $GATEWAY configurado"
 
 # Configurar servidores DNS
 if command -v resolvectl &>/dev/null; then
     if [[ -n "$DNS2" ]]; then
-        resolvectl dns "$INTERFACE" "$DNS1" "$DNS2"
+        resolvectl dns "$INTERFACE" "$DNS1" "$DNS2" 2>>"$LOG" \
+            && log "DNS configurado: $DNS1, $DNS2" \
+            || log "ERRO: falha ao configurar DNS com resolvectl"
     else
-        resolvectl dns "$INTERFACE" "$DNS1"
+        resolvectl dns "$INTERFACE" "$DNS1" 2>>"$LOG" \
+            && log "DNS configurado: $DNS1" \
+            || log "ERRO: falha ao configurar DNS com resolvectl"
     fi
-    resolvectl domain "$INTERFACE" "~."
+    resolvectl domain "$INTERFACE" "~." 2>>"$LOG"
 else
-    echo "Aviso: resolvectl não encontrado."
-    echo "Configura os DNS manualmente em /etc/resolv.conf."
+    log "Aviso: resolvectl não encontrado."
+    log "Configura os DNS manualmente em /etc/resolv.conf."
 fi
- 
-#7. Testar conectividade
-echo
-echo "[7] Testes de conectividade"
+
+# 7. Testes de conectividade
+log ""
+log "[7] Testes de conectividade"
+
+# Confirmar que a interface está ativa
+if ip link show "$INTERFACE" | grep -q "state UP"; then
+    log "Interface $INTERFACE: ATIVA"
+else
+    log "ERRO: Interface $INTERFACE não está ativa"
+fi
+
+# Confirmar o endereço IP atribuído
+if ip -4 addr show dev "$INTERFACE" | grep -q "inet $IP/$PREFIXO"; then
+    log "IP confirmado: $IP/$PREFIXO"
+else
+    log "ERRO: IP $IP/$PREFIXO não está atribuído a $INTERFACE"
+fi
 
 if ! command -v ping &>/dev/null; then
-    echo "Aviso: comando ping não encontrado. Testes de conectividade ignorados."
+    log "Aviso: comando ping não encontrado. Testes de conectividade ignorados."
 else
-    echo
-    echo "A testar gateway: $GATEWAY"
+    log ""
+    log "A testar gateway: $GATEWAY"
     if ping -c 4 -W 2 "$GATEWAY" &>/dev/null; then
-        echo "Gateway: ACESSÍVEL"
+        log "Gateway: ACESSÍVEL"
     else
-        echo "Gateway: SEM RESPOSTA"
+        log "Gateway: SEM RESPOSTA"
     fi
 
-    echo
-    echo "A testar endereço externo (8.8.8.8)"
+    log ""
+    log "A testar endereço externo (8.8.8.8)"
     if ping -c 4 -W 2 8.8.8.8 &>/dev/null; then
-        echo "Internet: ACESSÍVEL"
+        log "Internet: ACESSÍVEL"
     else
-        echo "Internet: SEM RESPOSTA"
+        log "Internet: SEM RESPOSTA"
     fi
 fi
- 
-#8. Resumo da configuração
-echo
-echo "======================================"
-echo "       RESUMO DA CONFIGURACAO"
-echo "======================================"
 
-echo "Interface: $INTERFACE"
-echo "Estado:"
-ip -br link show "$INTERFACE"
-
-echo
-echo "Endereço IPv4:"
-ip -4 addr show "$INTERFACE"
-
-echo
-echo "Gateway:"
-ip route show default
-
-echo
-echo "Servidores DNS:"
-if command -v resolvectl &>/dev/null; then
-    resolvectl dns "$INTERFACE"
+# Teste de resolução DNS
+log ""
+log "A testar resolução de nomes (DNS)"
+if getent hosts google.com &>/dev/null; then
+    log "DNS: resolução OK"
 else
-    cat /etc/resolv.conf
+    log "DNS: falhou a resolução"
 fi
 
-echo
-echo "======================================"
-echo "       CONFIGURACAO CONCLUIDA"
-echo "======================================"
- 
+# 8. Resumo da configuração
+log ""
+log "======================================"
+log "       RESUMO DA CONFIGURACAO"
+log "======================================"
+
+log "Interface: $INTERFACE"
+log "Estado:"
+ip -br link show "$INTERFACE" | tee -a "$LOG"
+
+log ""
+log "Endereço IPv4:"
+ip -4 addr show "$INTERFACE" | tee -a "$LOG"
+
+log ""
+log "Gateway:"
+ip route show default | tee -a "$LOG"
+
+log ""
+log "Servidores DNS:"
+if command -v resolvectl &>/dev/null; then
+    resolvectl dns "$INTERFACE" | tee -a "$LOG"
+else
+    cat /etc/resolv.conf | tee -a "$LOG"
+fi
+
+log ""
+log "======================================"
+log "       CONFIGURACAO CONCLUIDA"
+log "======================================"
+
 # ---------------------------------------------------------
 # Notas:
 # #$EUID: contem o id do utilizador, -ne = not equal, 0: é o id do root
