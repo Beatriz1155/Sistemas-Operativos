@@ -39,7 +39,7 @@ ip_para_int() {
 # Testa se IP e gateway estão na mesma sub-rede
 mesma_subrede() {
     local ip="$1" gw="$2" prefixo="$3"
-    local mascara=$(( 0xFFFFFFFF << (32 - prefixo) & 0xFFFFFFFF ))
+    local mascara=$(( (0xFFFFFFFF >> (32 - prefixo)) << (32 - prefixo) ))
     local ip_int gw_int
     ip_int=$(ip_para_int "$ip")
     gw_int=$(ip_para_int "$gw")
